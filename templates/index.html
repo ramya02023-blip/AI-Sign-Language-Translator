@@ -1,167 +1,437 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Recognition</title>
+    <title>SignBridge - Recognition</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
     <link rel="stylesheet"
           href="{{ url_for('static', filename='style.css') }}">
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+    <style>
+        .camera-card {
+            position: relative;
+            width: min(800px, 95vw);
+            margin: 20px auto;
+        }
+
+        #output {
+            width: 100%;
+            border-radius: 15px;
+        }
+
+        .controls button {
+            padding: 12px 20px;
+            margin: 6px;
+            cursor: pointer;
+            border-radius: 8px;
+        }
+
+        .main-container {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 20px;
+        }
+
+        .gesture-card {
+            min-width: 280px;
+            max-width: 450px;
+            overflow-x: auto;
+        }
+
+        table {
+            color: black;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 8px;
+        }
+
+        #cameraStatus {
+            margin: 15px;
+        }
+    </style>
 </head>
 
 <body>
 
 <div class="recognition-container">
 
-    <h1 class="title">
-    </h1>
+    <h1>SignBridge Recognition</h1>
 
-    <a href="/">
-        <button class="stop-btn" onclick="stopCamera()">
-            🛑 Stop Recognition
-        </button>
-    </a>
-    
-<div style="margin:20px;">
-    <button onclick="frontCamera()">
-        📷 Front Camera
-    </button>
-
-    <button onclick="backCamera()">
-        📷 Back Camera
-    </button>
-</div>
-<div class="main-container">
-    <div class="camera-card">
-
-        <img src="{{ url_for('video') }}" width="800">
-
+    <div class="controls">
+        <button onclick="startCamera()">Start Recognition</button>
+        <button onclick="stopCamera()">Stop Recognition</button>
+        <button onclick="switchCamera('user')">Front Camera</button>
+        <button onclick="switchCamera('environment')">Back Camera</button>
     </div>
 
-    <div class="gesture-card">
+    <p id="cameraStatus">Camera is stopped</p>
 
-        <h2 id="gesture">
-    Waiting...
-</h2>
+    <div class="main-container">
 
-<hr>
+        <div class="camera-card">
+            <video id="video"
+                   autoplay
+                   playsinline
+                   muted
+                   style="display:none;">
+            </video>
 
-<h3>Gesture History</h3>
+            <canvas id="output"></canvas>
+        </div>
 
-<table border="1" width="100%">
-    <thead>
-        <tr>
-            <th>ID</th>
-            <th>Gesture</th>
-            <th>Time</th>
-        </tr>
-    </thead>
+        <div class="gesture-card">
 
-    <tbody id="historyTable">
-    </tbody>
-</table>
+            <h2 id="gesture">Waiting...</h2>
+
+            <hr>
+
+            <h3>Gesture History</h3>
+
+            <table border="1" width="100%">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Gesture</th>
+                        <th>Time</th>
+                    </tr>
+                </thead>
+                <tbody id="historyTable"></tbody>
+            </table>
+
+        </div>
+    </div>
+
 </div>
-</div>
-</div>
 
 <script>
-function updateGesture() {
+const video = document.getElementById("video");
+const canvas = document.getElementById("output");
+const ctx = canvas.getContext("2d");
 
-    fetch('/gesture')
+let stream = null;
+let cameraRunning = false;
+let facingMode = "user";
+let hands = null;
+let processing = false;
 
-        .then(response => response.json())
-
-        .then(data => {
-
-            document.getElementById("gesture").innerText =
-                "Gesture : " + data.gesture;
-
-        });
-}
-
-setInterval(updateGesture, 500);
-</script>
-<script>
-function stopCamera() {
-
-    fetch('/stop_camera')
-    .then(() => {
-
-        window.location = "/";
-
-    });
-
-}
-</script>
-
-<script>
-
-function frontCamera() {
-
-    fetch('/front_camera')
-    .then(() => {
-
-        location.reload();
-
-    });
-
-}
-
-function backCamera() {
-
-    fetch('/back_camera')
-    .then(() => {
-
-        location.reload();
-
-    });
-
-}
-
-</script>
-<script>
 let lastGesture = "";
+let lastSavedTime = 0;
+let lastSpoken = "";
 
-setInterval(async () => {
+const gestureNames = {
+    "00000": "STOP",
+    "01000": "HELLO",
+    "01100": "THANK YOU",
+    "01110": "YES",
+    "01111": "NO",
+    "10000": "HELP",
+    "11001": "I LOVE YOU",
+    "11100": "PLEASE",
+    "11110": "SORRY",
+    "11111": "EAT",
+    "00100": "FRIEND",
+    "00001": "WATER",
+    "00010": "CALL",
+    "00011": "EMERGENCY",
+    "00101": "GOOD",
+    "00110": "FAMILY",
+    "00111": "HOME",
+    "01001": "DRINK",
+    "01010": "WELCOME",
+    "01011": "HOSPITAL",
+    "01101": "FOOD",
+    "10001": "BOOK",
+    "10010": "WORK",
+    "10011": "HUNGRY",
+    "10100": "STUDY",
+    "10101": "SCHOOL",
+    "10110": "COLLEGE",
+    "10111": "TEACHER",
+    "11000": "READY",
+    "11010": "QUESTION",
+    "11011": "GOODBYE",
+    "11101": "THANKS"
+};
 
-    let response = await fetch("/gesture");
-    let data = await response.json();
+function detectGesture(landmarks, handLabel) {
+    const fingers = [];
 
-    let gesture = data.gesture;
-
-    if (gesture && gesture !== lastGesture) {
-
-        lastGesture = gesture;
-
+    // Thumb detection
+    if (handLabel === "Right") {
+        fingers.push(landmarks[4].x < landmarks[3].x ? 1 : 0);
+    } else {
+        fingers.push(landmarks[4].x > landmarks[3].x ? 1 : 0);
     }
 
-}, 1000);
-function loadHistory() {
+    // Other four fingers
+    const tips = [8, 12, 16, 20];
 
-    fetch('/history')
+    tips.forEach(tip => {
+        fingers.push(
+            landmarks[tip].y < landmarks[tip - 2].y ? 1 : 0
+        );
+    });
+
+    return gestureNames[fingers.join("")] || "UNKNOWN";
+}
+
+function speakGesture(gesture) {
+    if (!("speechSynthesis" in window)) return;
+    if (gesture === lastSpoken) return;
+
+    window.speechSynthesis.cancel();
+
+    const speech = new SpeechSynthesisUtterance(gesture);
+    speech.lang = "en-US";
+    speech.rate = 0.9;
+
+    window.speechSynthesis.speak(speech);
+    lastSpoken = gesture;
+}
+
+async function saveGesture(gesture) {
+    try {
+        const response = await fetch("/save_gesture", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ gesture: gesture })
+        });
+
+        if (!response.ok) {
+            console.error("Could not save gesture");
+        }
+    } catch (error) {
+        console.error(error);
+    }
+}
+
+function handleGesture(gesture) {
+    document.getElementById("gesture").innerText =
+        "Gesture: " + gesture;
+
+    const now = Date.now();
+
+    if (
+        gesture !== "UNKNOWN" &&
+        gesture !== lastGesture &&
+        now - lastSavedTime > 1500
+    ) {
+        saveGesture(gesture);
+        speakGesture(gesture);
+
+        lastGesture = gesture;
+        lastSavedTime = now;
+    }
+}
+
+function setupHands() {
+    if (hands) return;
+
+    hands = new Hands({
+        locateFile: file =>
+            `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.6,
+        minTrackingConfidence: 0.5
+    });
+
+    hands.onResults(results => {
+        if (!cameraRunning) return;
+
+        ctx.save();
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.drawImage(
+            results.image,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        if (results.multiHandLandmarks &&
+    results.multiHandLandmarks.length > 0) {
+
+    const detectedGestures = [];
+
+    for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+
+        const landmarks = results.multiHandLandmarks[i];
+
+        drawConnectors(
+            ctx,
+            landmarks,
+            HAND_CONNECTIONS,
+            { color: "#00FF00", lineWidth: 4 }
+        );
+
+        drawLandmarks(
+            ctx,
+            landmarks,
+            { color: "#FF0000", lineWidth: 2 }
+        );
+
+        const handInfo = results.multiHandedness?.[i];
+
+const handLabel =
+    handInfo?.label ||
+    handInfo?.classification?.[0]?.label ||
+    "Right";
+
+const gesture = detectGesture(landmarks, handLabel);
+console.log("Hand:", handLabel, "Gesture:", gesture);
+        if (gesture && gesture !== "UNKNOWN") {
+            detectedGestures.push(gesture);
+        }
+    }
+
+    if (detectedGestures.length > 0) {
+        handleGesture(detectedGestures.join(" + "));
+    } else {
+        document.getElementById("gesture").innerText =
+            "Gesture not recognized";
+    }
+
+} else {
+    document.getElementById("gesture").innerText =
+        "No hand detected";
+}
+
+        ctx.restore();
+    });
+}
+
+async function startCamera() {
+    if (cameraRunning) return;
+
+    try {
+        document.getElementById("cameraStatus").innerText =
+            "Starting camera...";
+
+        setupHands();
+
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: { ideal: facingMode },
+                width: { ideal: 640 },
+                height: { ideal: 480 }
+            },
+            audio: false
+        });
+
+        video.srcObject = stream;
+        await video.play();
+
+        cameraRunning = true;
+
+        document.getElementById("cameraStatus").innerText =
+            "Camera started successfully";
+
+        processFrames();
+
+    } catch (error) {
+        document.getElementById("cameraStatus").innerText =
+            "Camera Error: " + error.message;
+
+        console.error(error);
+    }
+}
+
+async function processFrames() {
+    if (!cameraRunning) return;
+
+    if (!processing && video.readyState >= 2) {
+        processing = true;
+
+        try {
+            await hands.send({ image: video });
+        } catch (error) {
+            console.error(error);
+        }
+
+        processing = false;
+    }
+
+    if (cameraRunning) {
+        requestAnimationFrame(processFrames);
+    }
+}
+
+function stopCamera() {
+    cameraRunning = false;
+
+    if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+        stream = null;
+    }
+
+    video.srcObject = null;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    window.speechSynthesis.cancel();
+
+    lastGesture = "";
+    lastSpoken = "";
+
+    document.getElementById("gesture").innerText = "Waiting...";
+    document.getElementById("cameraStatus").innerText = "Camera stopped";
+}
+
+async function switchCamera(mode) {
+    facingMode = mode;
+
+    const wasRunning = cameraRunning;
+
+    stopCamera();
+
+    if (wasRunning) {
+        await startCamera();
+    }
+}
+
+function loadHistory() {
+    fetch("/history")
     .then(response => response.json())
     .then(data => {
-
-        let table = document.getElementById("historyTable");
-
-        if (!table) return;
-
+        const table = document.getElementById("historyTable");
         table.innerHTML = "";
 
         data.forEach(row => {
+            const tr = document.createElement("tr");
 
-            table.innerHTML += `
-            <tr>
-                <td>${row[0]}</td>
-                <td>${row[1]}</td>
-                <td>${row[2]}</td>
-            </tr>`;
+            row.forEach(value => {
+                const td = document.createElement("td");
+                td.textContent = value;
+                tr.appendChild(td);
+            });
+
+            table.appendChild(tr);
         });
-
-    });
+    })
+    .catch(error => console.error(error));
 }
 
 setInterval(loadHistory, 2000);
-
 loadHistory();
+
 </script>
+
 </body>
 </html>
