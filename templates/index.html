@@ -506,7 +506,15 @@ async function startCamera() {
             "Starting camera...";
 
         setupHands();
+        try {
+    if (!window.faceLandmarker) {
         await window.initializeFaceLandmarker();
+    }
+} catch (faceError) {
+    console.error("Face Landmarker Error:", faceError);
+    document.getElementById("facialExpression").innerText =
+        "Facial detection unavailable";
+}
         stream = await navigator.mediaDevices.getUserMedia({
             video: {
                 facingMode: { ideal: facingMode },
