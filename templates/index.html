@@ -477,9 +477,36 @@ const handLabel =
 
 const gesture = detectGesture(landmarks, handLabel);
 console.log("Hand:", handLabel, "Gesture:", gesture);
-        if (gesture && gesture !== "UNKNOWN") {
-            detectedGestures.push(gesture);
-        }
+
+if (gesture && gesture !== "UNKNOWN") {
+
+    const handX = Math.min(
+        ...landmarks.map(point => point.x)
+    ) * canvas.width;
+
+    const handY = Math.min(
+        ...landmarks.map(point => point.y)
+    ) * canvas.height;
+
+    ctx.font = "bold 30px Arial";
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "black";
+    ctx.fillStyle = "#00FF00";
+
+    ctx.strokeText(
+        gesture,
+        Math.max(10, handX),
+        Math.max(35, handY - 15)
+    );
+
+    ctx.fillText(
+        gesture,
+        Math.max(10, handX),
+        Math.max(35, handY - 15)
+    );
+
+    detectedGestures.push(gesture);
+}
     }
 
     if (detectedGestures.length > 0) {
