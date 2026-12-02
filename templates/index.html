@@ -9,7 +9,33 @@
 
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script type="module">
+    import {
+        FaceLandmarker,
+        FilesetResolver
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/+esm";
 
+    window.initializeFaceLandmarker = async function () {
+        const vision = await FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm"
+        );
+
+        window.faceLandmarker = await FaceLandmarker.createFromOptions(
+            vision,
+            {
+                baseOptions: {
+                    modelAssetPath:
+                        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+                },
+                runningMode: "VIDEO",
+                numFaces: 1,
+                outputFaceBlendshapes: true
+            }
+        );
+
+        console.log("Face Landmarker initialized successfully");
+    };
+</script>
     <style>
         .camera-card {
             position: relative;
@@ -30,17 +56,18 @@
         }
 
         .main-container {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: center;
-            gap: 20px;
-        }
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    width: 100%;
+}
 
         .gesture-card {
-            min-width: 280px;
-            max-width: 450px;
-            overflow-x: auto;
-        }
+    width: min(800px, 95vw);
+    max-width: 800px;
+    overflow-x: auto;
+}
 
         table {
             color: black;
@@ -88,7 +115,7 @@
         <div class="gesture-card">
 
             <h2 id="gesture">Waiting...</h2>
-
+            <h3 id="facialExpression">Facial Expression: Waiting...</h3>
             <hr>
 
             <h3>Gesture History</h3>
@@ -121,6 +148,7 @@ let hands = null;
 let processing = false;
 
 let lastGesture = "";
+let lastFacialSaved = "";
 let lastSavedTime = 0;
 let lastSpoken = "";
 
@@ -180,7 +208,141 @@ function detectGesture(landmarks, handLabel) {
 
     return gestureNames[fingers.join("")] || "UNKNOWN";
 }
+function analyzeFacialSignals(faceResult) {
+    if (
+        !faceResult ||
+        !faceResult.faceBlendshapes ||
+        faceResult.faceBlendshapes.length === 0
+    ) {
+        return "Face not detected";
+    }
 
+    const categories =
+        faceResult.faceBlendshapes[0].categories;
+
+    const scores = {};
+
+    categories.forEach(item => {
+        scores[item.categoryName] = item.score;
+    });
+    console.log("FACE SCORES:", {
+    smileLeft: scores.mouthSmileLeft,
+    smileRight: scores.mouthSmileRight,
+    frownLeft: scores.mouthFrownLeft,
+    frownRight: scores.mouthFrownRight,
+    browDownLeft: scores.browDownLeft,
+    browDownRight: scores.browDownRight,
+    browInnerUp: scores.browInnerUp,
+    eyeWideLeft: scores.eyeWideLeft,
+    eyeWideRight: scores.eyeWideRight,
+    jawOpen: scores.jawOpen,
+    lipsPressLeft: scores.mouthPressLeft,
+    lipsPressRight: scores.mouthPressRight
+});
+    // Smile detection
+    const smile =
+        (scores.mouthSmileLeft || 0) +
+        (scores.mouthSmileRight || 0);
+
+    // Sad expression
+    const frown =
+        (scores.mouthFrownLeft || 0) +
+        (scores.mouthFrownRight || 0);
+
+    // Angry expression
+    const browsDown =
+        (scores.browDownLeft || 0) +
+        (scores.browDownRight || 0);
+
+    const lipsPressed =
+        (scores.mouthPressLeft || 0) +
+        (scores.mouthPressRight || 0);
+
+    // Surprised expression
+    const eyesWide =
+        (scores.eyeWideLeft || 0) +
+        (scores.eyeWideRight || 0);
+
+    const mouthOpen = scores.jawOpen || 0;
+    const browsRaised = scores.browInnerUp || 0;
+    // Additional facial expressions
+const eyeBlinkLeft = scores.eyeBlinkLeft || 0;
+const eyeBlinkRight = scores.eyeBlinkRight || 0;
+const eyeSquintLeft = scores.eyeSquintLeft || 0;
+const eyeSquintRight = scores.eyeSquintRight || 0;
+
+const eyesSquint = eyeSquintLeft + eyeSquintRight;
+const noseSneer =
+    (scores.noseSneerLeft || 0) +
+    (scores.noseSneerRight || 0);
+
+const mouthUpperUp =
+    (scores.mouthUpperUpLeft || 0) +
+    (scores.mouthUpperUpRight || 0);
+
+const mouthStretch =
+    (scores.mouthStretchLeft || 0) +
+    (scores.mouthStretchRight || 0);
+
+const browAsymmetry = Math.abs(
+    (scores.browDownLeft || 0) -
+    (scores.browDownRight || 0)
+);
+    // Expression classification
+// Fear expression
+if (eyesWide > 0.5 && browsRaised > 0.25 && mouthStretch > 0.2) {
+    return "Fear";
+}
+// Surprised
+if (mouthOpen > 0.25 && eyesWide > 0.15) {
+    return "Surprised";
+}
+// Disgust expression
+if (noseSneer > 0.3 && mouthUpperUp > 0.2) {
+    return "Disgust";
+}
+// Angry
+if (browsDown > 0.25 && lipsPressed > 0.15) {
+    return "Angry";
+}
+// Laughing expression
+if (smile > 0.5 && mouthOpen > 0.2) {
+    return "Laughing";
+}
+// Winking expression
+if (
+    eyeBlinkLeft > 0.65 &&
+    eyeBlinkRight < 0.25
+) {
+    return "Winking";
+}
+
+if (
+    eyeBlinkRight > 0.65 &&
+    eyeBlinkLeft < 0.25
+) {
+    return "Winking";
+}
+// Confused expression
+if (browAsymmetry > 0.25 && mouthOpen < 0.3) {
+    return "Confused";
+}
+// Crying-like expression
+if (frown > 0.35 && browsRaised > 0.2 && eyesSquint > 0.25) {
+    return "Crying-like";
+}
+// Sad
+if (frown > 0.25 && browsRaised > 0.15) {
+    return "Sad";
+}
+
+// Happy / Smile
+if (smile > 0.35) {
+    return "Happy / Smiling";
+}
+
+return "Neutral";
+}
 function speakGesture(gesture) {
     if (!("speechSynthesis" in window)) return;
     if (gesture === lastSpoken) return;
@@ -194,7 +356,26 @@ function speakGesture(gesture) {
     window.speechSynthesis.speak(speech);
     lastSpoken = gesture;
 }
+let lastSpokenFacial = "";
 
+function speakFacialExpression(expression) {
+    if (!("speechSynthesis" in window)) return;
+
+    if (expression === "Neutral" || expression === "Face not detected") {
+        lastSpokenFacial = "";
+        return;
+    }
+
+    if (expression === lastSpokenFacial) return;
+
+    const speech = new SpeechSynthesisUtterance(expression);
+    speech.lang = "en-US";
+    speech.rate = 0.9;
+
+    window.speechSynthesis.speak(speech);
+
+    lastSpokenFacial = expression;
+}
 async function saveGesture(gesture) {
     try {
         const response = await fetch("/save_gesture", {
@@ -325,7 +506,7 @@ async function startCamera() {
             "Starting camera...";
 
         setupHands();
-
+        await window.initializeFaceLandmarker();
         stream = await navigator.mediaDevices.getUserMedia({
             video: {
                 facingMode: { ideal: facingMode },
@@ -360,10 +541,45 @@ async function processFrames() {
         processing = true;
 
         try {
-            await hands.send({ image: video });
-        } catch (error) {
-            console.error(error);
-        }
+    await hands.send({ image: video });
+
+    // Analyze facial signals
+    if (window.faceLandmarker) {
+        const faceResult =
+            window.faceLandmarker.detectForVideo(
+                video,
+                performance.now()
+            );
+
+        const facialExpression =
+            analyzeFacialSignals(faceResult);
+
+        document.getElementById("facialExpression").innerText =
+            "Facial Signals: " + facialExpression;
+            speakFacialExpression(facialExpression);
+            let facialKey = "";
+
+if (facialExpression === "Happy / Smiling") {
+    facialKey = "SMILE";
+} else if (facialExpression === "Sad") {
+    facialKey = "SAD";
+} else if (facialExpression === "Angry") {
+    facialKey = "ANGRY";
+}
+
+if (facialKey && facialKey !== lastFacialSaved) {
+    await saveGesture(facialKey);
+    lastFacialSaved = facialKey;
+}
+
+if (!facialKey) {
+    lastFacialSaved = "";
+}
+    }
+
+} catch (error) {
+    console.error("Recognition Error:", error);
+}
 
         processing = false;
     }

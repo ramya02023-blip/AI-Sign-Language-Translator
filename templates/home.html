@@ -83,17 +83,31 @@ function closeModal(){
     document.getElementById("infoModal").style.display = "none";
 
 }
-function emergencyAlert() {
+    function emergencyAlert() {
+
+    window.speechSynthesis.cancel();
+
+    const message = new SpeechSynthesisUtterance(
+        "Emergency Alert! Someone needs help. Please provide immediate assistance."
+    );
+
+    message.lang = "en-US";
+    message.rate = 0.9;
+    message.pitch = 1;
+
+    window.speechSynthesis.speak(message);
 
     fetch('/emergency_alert')
     .then(response => response.json())
     .then(data => {
-
         alert(data.message);
-
+    })
+    .catch(error => {
+        console.error("Emergency Alert Error:", error);
+        alert("Emergency alert failed!");
     });
-
 }
+    
 </script>
 
 </body>
